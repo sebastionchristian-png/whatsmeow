@@ -184,6 +184,11 @@ func setup() error {
 		return err
 	}
 	container := sqlstore.NewWithDB(db, "sqlite3", waLog.Stdout("DB", "WARN", true))
+	// NewWithDB wraps the connection but runs no migrations; without this the
+	// first query fails with "no such table: whatsmeow_device".
+	if err := container.Upgrade(ctx); err != nil {
+		return fmt.Errorf("database upgrade: %w", err)
+	}
 	device, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		return err
