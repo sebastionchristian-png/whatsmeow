@@ -40,12 +40,13 @@ type config struct {
 
 // instance is one business's WhatsApp session.
 type instance struct {
-	id     string
-	client *whatsmeow.Client
-	mu     sync.RWMutex
-	qr     string
-	qrAt   time.Time
-	online bool
+	id            string
+	integrationID string
+	client        *whatsmeow.Client
+	mu            sync.RWMutex
+	qr            string
+	qrAt          time.Time
+	online        bool
 }
 
 var (
@@ -137,6 +138,15 @@ func handleEvents(inst *instance, evt any) {
 		}
 
 	case *events.Connected:
+		if inst.integrationID != "" && inst.client.Store.ID != nil {
+			// Now the device has an ID: report it so outbox rows can be matched.
+			inst.mu.Lock()
+			inst.id = inst.client.Store.ID.String()
+			inst.mu.Unlock()
+			postWebhook(inst.integrationID, "instance_ready", map[string]any{
+				"bridge_instance": inst.client.Store.ID.String(),
+			})
+		}
 		inst.mu.Lock()
 		inst.online = true
 		inst.qr = ""
@@ -177,7 +187,7 @@ func pairFor(inst *instance) {
 				if f := os.Getenv("WA_QR_FILE"); f != "" && len(instances) == 1 {
 					_ = os.WriteFile(f, []byte(item.Code), 0o644)
 				}
-				postWebhook(inst.id, "qr", map[string]any{"code": item.Code})
+				postWebhook(webhookTarget(inst), "qr", map[string]any{"code": item.Code})
 			case "success":
 				inst.mu.Lock()
 				inst.qr = ""
@@ -188,13 +198,13 @@ func pairFor(inst *instance) {
 		}
 	}()
 } // attach builds a client for one device and registers it.
-func attach(device *store.Device) *instance {
+func attach(device *store.Device, integrationID string) *instance {
 	id := ""
 	if device.ID != nil {
 		id = device.ID.String()
 	}
 	cl := whatsmeow.NewClient(device, waLog.Stdout("WA", "WARN", true))
-	inst := &instance{id: id, client: cl}
+	inst := &instance{id: id, integrationID: integrationID, client: cl}
 	cl.AddEventHandler(func(evt any) { handleEvents(inst, evt) })
 	instMu.Lock()
 	instances[id] = inst
@@ -217,7 +227,7 @@ func findInstance(w http.ResponseWriter, r *http.Request) *instance {
 
 func createInstance(w http.ResponseWriter, r *http.Request) {
 	device := container.NewDevice()
-	inst := attach(device)
+	inst := attach(device, "")
 	go pairFor(inst)
 	writeJSON(w, http.StatusOK, map[string]any{"instance_id": inst.id, "status": "pairing"})
 }
@@ -475,12 +485,18 @@ func pollInstanceRequests() {
 		}
 		for _, integrationID := range wanted {
 			device := container.NewDevice()
-			inst := attach(device)
+			inst := attach(device, integrationID)
 			go pairFor(inst)
-			_, _ = rpc("set_instance_bridge", map[string]any{
-				"p_key": cfg.apiKey, "p_integration": integrationID, "p_bridge_instance": inst.id,
-			})
 			log.Printf("created device %s for integration %s", inst.id, integrationID)
 		}
 	}
+}
+
+// webhookTarget prefers the tenant row id: the device id does not exist until
+// pairing finishes, but the QR and messages belong to the tenant from the start.
+func webhookTarget(inst *instance) string {
+	if inst.integrationID != "" {
+		return inst.integrationID
+	}
+	return inst.id
 }
