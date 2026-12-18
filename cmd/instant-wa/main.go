@@ -354,6 +354,8 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	go pollInstanceRequests()
+
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "instances": len(instances)})
 	})
@@ -434,4 +436,51 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// pollInstanceRequests creates a device for every tenant that asked for one.
+func pollInstanceRequests() {
+	base := strings.TrimRight(os.Getenv("WA_SUPABASE_URL"), "/")
+	anon := os.Getenv("WA_SUPABASE_ANON")
+	if base == "" || anon == "" {
+		return
+	}
+	rpc := func(fn string, payload map[string]any) (string, error) {
+		body, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, base+"/rest/v1/rpc/"+fn, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("apikey", anon)
+		req.Header.Set("Authorization", "Bearer "+anon)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		buf := new(strings.Builder)
+		_, _ = io.Copy(buf, resp.Body)
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("%s: %s", resp.Status, buf.String())
+		}
+		return buf.String(), nil
+	}
+
+	for range time.Tick(5 * time.Second) {
+		raw, err := rpc("claim_instance_requests", map[string]any{"p_key": cfg.apiKey, "p_limit": 3})
+		if err != nil {
+			continue
+		}
+		var wanted []string
+		if err := json.Unmarshal([]byte(raw), &wanted); err != nil || len(wanted) == 0 {
+			continue
+		}
+		for _, integrationID := range wanted {
+			device := container.NewDevice()
+			inst := attach(device)
+			go pairFor(inst)
+			_, _ = rpc("set_instance_bridge", map[string]any{
+				"p_key": cfg.apiKey, "p_integration": integrationID, "p_bridge_instance": inst.id,
+			})
+			log.Printf("created device %s for integration %s", inst.id, integrationID)
+		}
+	}
 }
