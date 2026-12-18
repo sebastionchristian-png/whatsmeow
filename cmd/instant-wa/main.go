@@ -9,6 +9,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -197,6 +199,7 @@ func attach(device *store.Device) *instance {
 	instMu.Lock()
 	instances[id] = inst
 	instMu.Unlock()
+	go drainOutbox(inst)
 	return inst
 }
 
@@ -364,4 +367,71 @@ func main() {
 	if err := http.ListenAndServe("127.0.0.1:"+cfg.port, mux); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+// drainOutbox pulls queued messages from Supabase every few seconds. This is
+// what removes the need for a tunnel: the phone asks, instead of being called.
+func drainOutbox(inst *instance) {
+	base := strings.TrimRight(os.Getenv("WA_SUPABASE_URL"), "/")
+	anon := os.Getenv("WA_SUPABASE_ANON")
+	if base == "" || anon == "" {
+		log.Printf("outbox polling disabled (WA_SUPABASE_URL / WA_SUPABASE_ANON unset)")
+		return
+	}
+	rpc := func(fn string, payload map[string]any) (string, error) {
+		body, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, base+"/rest/v1/rpc/"+fn, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("apikey", anon)
+		req.Header.Set("Authorization", "Bearer "+anon)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		buf := new(strings.Builder)
+		_, _ = io.Copy(buf, resp.Body)
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("%s: %s", resp.Status, buf.String())
+		}
+		return buf.String(), nil
+	}
+
+	for range time.Tick(5 * time.Second) {
+		if inst.client.Store.ID == nil {
+			continue
+		}
+		raw, err := rpc("claim_whatsapp_outbox", map[string]any{
+			"p_key": cfg.apiKey, "p_bridge_instance": inst.id, "p_limit": 10,
+		})
+		if err != nil {
+			log.Printf("outbox claim failed: %v", err)
+			continue
+		}
+		var jobs []struct {
+			ID   string `json:"id"`
+			To   string `json:"to"`
+			Body string `json:"body"`
+		}
+		if err := json.Unmarshal([]byte(raw), &jobs); err != nil || len(jobs) == 0 {
+			continue
+		}
+		for _, job := range jobs {
+			number := regexp.MustCompile(`\D`).ReplaceAllString(job.To, "")
+			_, sendErr := inst.client.SendMessage(contextBackground(),
+				types.NewJID(number, types.DefaultUserServer),
+				&waE2E.Message{Conversation: proto.String(job.Body)})
+			_, _ = rpc("finish_whatsapp_outbox", map[string]any{
+				"p_key": cfg.apiKey, "p_id": job.ID, "p_ok": sendErr == nil, "p_error": errText(sendErr),
+			})
+			log.Printf("outbox %s -> %s ok=%v", job.ID, number, sendErr == nil)
+		}
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
