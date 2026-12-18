@@ -216,6 +216,7 @@ func setup() error {
 				if f := os.Getenv("WA_QR_FILE"); f != "" {
 					_ = os.WriteFile(f, []byte(item.Code), 0o644)
 				}
+				postWebhook("qr", map[string]any{"code": item.Code})
 				log.Printf("QR ready (scan within 60s)")
 			case "success":
 				stateMu.Lock()
