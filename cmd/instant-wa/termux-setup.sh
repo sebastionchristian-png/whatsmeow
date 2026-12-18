@@ -36,6 +36,7 @@ export WA_PORT=8088
 export WA_DB=$HOME/wa/store.db
 export WA_API_KEY=f9433654adbfdabb1123996cab47dfc4a73bedc28201ea6c
 export INSTANT_INSTANCE_ID=d8ecf874-1128-4cd8-bd89-c6efacb8ec28
+export WA_QR_FILE=/sdcard/wa-qr.txt
 export INSTANT_WEBHOOK=https://skjpznsqyvlonrubtvac.supabase.co/functions/v1/whatsapp-meow-webhook
 ENVEOF
 chmod 600 "$HOME/wa.env"

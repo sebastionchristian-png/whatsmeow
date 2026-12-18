@@ -206,11 +206,19 @@ func setup() error {
 				lastQR = item.Code
 				qrExpiry = time.Now().Add(60 * time.Second)
 				stateMu.Unlock()
+				// Written to shared storage so the QR can be rendered and scanned
+				// without a terminal that can draw it.
+				if f := os.Getenv("WA_QR_FILE"); f != "" {
+					_ = os.WriteFile(f, []byte(item.Code), 0o644)
+				}
 				log.Printf("QR ready (scan within 60s)")
 			case "success":
 				stateMu.Lock()
 				lastQR = ""
 				connected = true
+				if f := os.Getenv("WA_QR_FILE"); f != "" {
+					_ = os.Remove(f)
+				}
 				if client.Store != nil && client.Store.ID != nil {
 					myJID = client.Store.ID.String()
 				}
