@@ -108,9 +108,13 @@ func postWebhook(instanceID, event string, data map[string]any) {
 				return
 			}
 			if resp != nil {
+				out, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
+				// Report the status: a 401 looked identical to a network failure.
+				log.Printf("webhook %s attempt %d -> %s %s", event, attempt, resp.Status, string(out))
+			} else {
+				log.Printf("webhook %s attempt %d failed: %v", event, attempt, err)
 			}
-			log.Printf("webhook %s attempt %d failed: %v", event, attempt, err)
 			time.Sleep(time.Duration(attempt) * 2 * time.Second)
 		}
 	}()
