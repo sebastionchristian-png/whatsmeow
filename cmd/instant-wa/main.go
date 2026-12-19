@@ -375,6 +375,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	go pollInstanceRequests()
+	go pollLogout()
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "instances": len(instances)})
@@ -509,4 +510,64 @@ func webhookTarget(inst *instance) string {
 		return inst.integrationID
 	}
 	return inst.id
+}
+
+// pollLogout requests: a disconnect in Instant must actually unlink the phone.
+func pollLogout() {
+	base := strings.TrimRight(os.Getenv("WA_SUPABASE_URL"), "/")
+	anon := os.Getenv("WA_SUPABASE_ANON")
+	if base == "" || anon == "" {
+		return
+	}
+	rpc := func(fn string, payload map[string]any) (string, error) {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, base+"/rest/v1/rpc/"+fn, strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("apikey", anon)
+		req.Header.Set("Authorization", "Bearer "+anon)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		out := new(strings.Builder)
+		_, _ = io.Copy(out, resp.Body)
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("%s: %s", resp.Status, out.String())
+		}
+		return out.String(), nil
+	}
+
+	for range time.Tick(5 * time.Second) {
+		raw, err := rpc("claim_logout_requests", map[string]any{"p_key": cfg.apiKey, "p_limit": 5})
+		if err != nil {
+			continue
+		}
+		var ids []string
+		if err := json.Unmarshal([]byte(raw), &ids); err != nil || len(ids) == 0 {
+			continue
+		}
+		for _, integrationID := range ids {
+			instMu.RLock()
+			var target *instance
+			for _, cand := range instances {
+				if cand.integrationID == integrationID {
+					target = cand
+					break
+				}
+			}
+			instMu.RUnlock()
+			if target != nil {
+				if err := target.client.Logout(contextBackground()); err != nil {
+					log.Printf("logout %s: %v", integrationID, err)
+				}
+				_ = container.DeleteDevice(contextBackground(), target.client.Store)
+				instMu.Lock()
+				delete(instances, target.id)
+				instMu.Unlock()
+				log.Printf("logged out %s", integrationID)
+			}
+			_, _ = rpc("complete_logout", map[string]any{"p_key": cfg.apiKey, "p_integration": integrationID})
+		}
+	}
 }
