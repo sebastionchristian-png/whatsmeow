@@ -96,7 +96,13 @@ func postWebhook(instanceID, event string, data map[string]any) {
 	})
 	go func() {
 		for attempt := 1; attempt <= 3; attempt++ {
-			resp, err := http.Post(cfg.webhookURL, "application/json", strings.NewReader(string(body)))
+			req, _ := http.NewRequest(http.MethodPost, cfg.webhookURL, strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			// The webhook rejects unsigned calls; only the bridge knows this.
+			if secret := os.Getenv("WA_WEBHOOK_SECRET"); secret != "" {
+				req.Header.Set("x-meow-secret", secret)
+			}
+			resp, err := http.DefaultClient.Do(req)
 			if err == nil && resp.StatusCode < 400 {
 				resp.Body.Close()
 				return

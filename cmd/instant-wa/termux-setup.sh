@@ -40,6 +40,7 @@ export INSTANT_INSTANCE_ID=d8ecf874-1128-4cd8-bd89-c6efacb8ec28
 export WA_QR_FILE=/storage/emulated/0/wa-qr.txt
 export WA_SUPABASE_URL=https://skjpznsqyvlonrubtvac.supabase.co
 export WA_SUPABASE_ANON=sb_publishable_PKifsUSx8u36cSD33sUkPw_sqHeVyan
+export WA_WEBHOOK_SECRET=4b094173349f2e584c967d7a2fed688a7a4484424e0a9830
 export INSTANT_WEBHOOK=https://skjpznsqyvlonrubtvac.supabase.co/functions/v1/whatsapp-meow-webhook
 ENVEOF
 chmod 600 "$HOME/wa.env"
