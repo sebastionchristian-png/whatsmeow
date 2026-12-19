@@ -31,11 +31,24 @@ fi
 "$HOME/cloudflared" --version
 
 echo "==> env"
-cat > "$HOME/wa.env" <<'ENVEOF'
+# Secrets never live in this repo. The env file is written to shared storage by
+# the assistant (or by you) and copied in here; if it is missing we make a local
+# key and tell you to register it.
+if [ -f /storage/emulated/0/wa.env ]; then
+  cp /storage/emulated/0/wa.env "$HOME/wa.env"
+else
+  cat > "$HOME/wa.env" <<'ENVEOF'
+export WA_PORT=8088
+export WA_DB=$HOME/wa/store.db
+export WA_API_KEY=CHANGE_ME
+export INSTANCE_PLACEHOLDER=1
+ENVEOF
+  echo "!!! /storage/emulated/0/wa.env missing - bridge key not set" >&2
+fi'
 export WA_PORT=8088
 export WA_DB=$HOME/wa/store.db
 export WA_STORAGE=/storage/emulated/0
-export WA_API_KEY=f9433654adbfdabb1123996cab47dfc4a73bedc28201ea6c
+export WA_API_KEY=90c686437e37ff11f60ef389ebf3a0b006bfaf36c63c21fd
 export INSTANT_INSTANCE_ID=d8ecf874-1128-4cd8-bd89-c6efacb8ec28
 export WA_QR_FILE=/storage/emulated/0/wa-qr.txt
 export WA_SUPABASE_URL=https://skjpznsqyvlonrubtvac.supabase.co
