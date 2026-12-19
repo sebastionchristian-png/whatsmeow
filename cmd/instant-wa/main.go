@@ -365,7 +365,7 @@ func main() {
 		if device.ID == nil {
 			continue
 		}
-		inst := attach(device)
+		inst := attach(device, "")
 		if err := inst.client.Connect(); err != nil {
 			log.Printf("resume %s: %v", inst.id, err)
 		} else {
