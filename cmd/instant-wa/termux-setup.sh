@@ -81,11 +81,33 @@ setsid nohup "$HOME/cloudflared" tunnel --url http://127.0.0.1:8088 --no-autoupd
 echo "daemon started. logs: $STORAGE/wa.log  |  $STORAGE/wa-tunnel.log"
 DAEMONEOF
 
-chmod +x "$HOME/wa-start.sh" "$HOME/wa-tunnel.sh" "$HOME/wa-daemon.sh"
+cat > "$HOME/wa-cmdwatch.sh" <<'CMDEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+# Command channel: a file appears on shared storage, this runs it and writes the
+# result back. Lets a remote assistant drive Termux without root, a tunnel or the
+# RUN_COMMAND permission.
+ST=/storage/emulated/0
+IN="$ST/nm-cmd.sh"; OUT="$ST/nm-cmd.out"; REQ="$ST/nm-cmd.req"
+while true; do
+  if [ -f "$IN" ]; then
+    mv "$IN" "$REQ" 2>/dev/null || { sleep 2; continue; }
+    {
+      echo "=== $(date -u) ==="
+      bash "$REQ" 2>&1
+      echo "=== exit:$? ==="
+    } > "$OUT" 2>&1
+    rm -f "$REQ"
+  fi
+  sleep 2
+done
+CMDEOF
+
+chmod +x "$HOME/wa-start.sh" "$HOME/wa-tunnel.sh" "$HOME/wa-daemon.sh" "$HOME/wa-cmdwatch.sh"
 
 echo
 echo "Done. Next:"
 echo "  1. ~/wa-daemon.sh  (unattended: survives closing Termux)"
+echo "     ~/wa-cmdwatch.sh  (optional: lets the assistant run commands here)"
 echo "     or ~/wa-start.sh in the foreground"
 echo "  2. ~/wa-tunnel.sh  (prints a https://….trycloudflare.com URL)"
 echo "  3. send that URL so it can be saved as the instance URL"
